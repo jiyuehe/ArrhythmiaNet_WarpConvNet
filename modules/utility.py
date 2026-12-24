@@ -19,6 +19,7 @@ import torch
 import sys
 import matplotlib.pyplot as plt
 
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple, Optional
 COMMON_DIR = Path('/home/j/Documents/box/codes/common')
@@ -156,52 +157,44 @@ def normalize_to_unit_interval(values):
 
         return normalized.astype(np.float32)
 
-def sample_training_electrodes(node, available, arrhythmia_flag, rng=np.random):
+def sample_training_electrodes(node, available):
+    """Use the same spatial sampling distribution for focal and flutter simulations."""
     n = len(node)
-    flutter = arrhythmia_flag == 1
-    if flutter:
-        drop_fraction = rng.uniform(0.60, 0.95) # random electrode removal 60-95%
-        hole_count_range = (3, 15)
-        hole_radius_range = (3, 15) # 6-30 mm
-    else:
-        drop_fraction = 0.60
-        hole_count_range = (5, 9)
-        hole_radius_range = (4, 7) # 8-14 mm
+    drop_fraction = np.random.uniform(0.60, 0.95)
+    hole_count_range = (3, 15)
+    hole_radius_range = (3, 15) # 6-30 mm
 
-    keep = np.ones(n, dtype=bool)
-    keep[rng.choice(n, int(drop_fraction * n), replace=False)] = False
-    if flutter:
-        keep &= available
+    keep = available.copy()
+    keep[np.random.choice(n, int(drop_fraction * n), replace=False)] = False
 
     # Leave holes in the sampled surface. One grid step represents 2 mm.
-    n_holes = rng.randint(hole_count_range[0], hole_count_range[1] + 1)
+    n_holes = np.random.randint(hole_count_range[0], hole_count_range[1] + 1)
     candidates = np.flatnonzero(keep)
-    centers = rng.choice(candidates, min(n_holes, len(candidates)), replace=False)
+    centers = np.random.choice(candidates, min(n_holes, len(candidates)), replace=False)
     for center in centers:
-        radius = rng.randint(hole_radius_range[0], hole_radius_range[1] + 1)
+        radius = np.random.randint(hole_radius_range[0], hole_radius_range[1] + 1)
         distance = np.linalg.norm(node[candidates] - node[center], axis=1)
         keep[candidates[distance <= radius]] = False
 
     # Add a few densely sampled patches.
-    n_patches = rng.randint(3, 10)
-    candidates = np.flatnonzero(available) if flutter else np.arange(n)
-    centers = rng.choice(candidates, min(n_patches, len(candidates)), replace=False)
+    n_patches = np.random.randint(3, 10)
+    candidates = np.flatnonzero(available)
+    centers = np.random.choice(candidates, min(n_patches, len(candidates)), replace=False)
     for center in centers:
-        radius = rng.randint(2, 4)
+        radius = np.random.randint(2, 4)
         keep |= np.linalg.norm(node - node[center], axis=1) <= radius
 
-    if flutter:
-        # Bound final coverage relative to the whole mesh after holes and patches.
-        keep &= available
-        lower = min(int(np.ceil(0.04 * n)), len(candidates))
-        upper = max(lower, int(0.40 * n))
-        count = keep.sum()
-        if count < lower:
-            extra = rng.choice(np.flatnonzero(available & ~keep), lower - count, replace=False)
-            keep[extra] = True
-        elif count > upper:
-            excess = rng.choice(np.flatnonzero(keep), count - upper, replace=False)
-            keep[excess] = False
+    # Bound final coverage relative to the whole mesh after holes and patches.
+    keep &= available
+    lower = min(int(np.ceil(0.04 * n)), len(candidates))
+    upper = max(lower, int(0.40 * n))
+    count = keep.sum()
+    if count < lower:
+        extra = np.random.choice(np.flatnonzero(available & ~keep), lower - count, replace=False)
+        keep[extra] = True
+    elif count > upper:
+        excess = np.random.choice(np.flatnonzero(keep), count - upper, replace=False)
+        keep[excess] = False
     return keep
 
 class PreparedSample(NamedTuple):
@@ -295,6 +288,22 @@ def _prepare_sample(file_name, name_prefix, parameters, data_type, arrhythmia_fl
     return PreparedSample(node, np.ascontiguousarray(signals.T), target, available, cycle_length, time_step)
 
 
+@contextmanager
+def _electrode_random_state(validation_rng):
+    """Replay validation masks without advancing the training random sequence."""
+    if validation_rng is None:
+        yield
+        return
+
+    training_state = np.random.get_state()
+    try:
+        np.random.set_state(validation_rng.get_state())
+        yield
+        validation_rng.set_state(np.random.get_state())
+    finally:
+        np.random.set_state(training_state)
+
+
 def load_input_and_target(start_idx, end_idx, file_names, name_prefixes, parameters, data_type,
                           arrhythmia_flag, train_predict_flag, simulation_cache=None, validation_rng=None,
                           electrode_masks=None, save_input_egms=False):
@@ -303,7 +312,6 @@ def load_input_and_target(start_idx, end_idx, file_names, name_prefixes, paramet
     device = parameters['device']
     sample_electrodes = data_type == 0
     multiple_variants = sample_electrodes and (train_predict_flag == 1 or validation_rng is not None)
-    rng = np.random if validation_rng is None else validation_rng
     n_variants = parameters['n_variants'] if multiple_variants else 1
     samples = []
     for i in range(start_idx, end_idx):
@@ -323,28 +331,29 @@ def load_input_and_target(start_idx, end_idx, file_names, name_prefixes, paramet
         keep = np.empty(n_rows, dtype=bool)
 
     offset = 0
-    for i, sample in enumerate(samples):
-        n_nodes = len(sample.node)
-        for _ in range(n_variants):
-            start = offsets[-1]
-            offsets.append(start + n_nodes)
-            rows = slice(start, offsets[-1])
-            coords[rows] = sample.node
-            if sample_electrodes:
-                source_rows[rows] = np.arange(offset, offset + n_nodes)
-                keep[rows] = sample_training_electrodes(sample.node, sample.available, arrhythmia_flag, rng)
-                if electrode_masks is not None:
-                    electrode_masks.append(keep[rows])
+    with _electrode_random_state(validation_rng):
+        for i, sample in enumerate(samples):
+            n_nodes = len(sample.node)
+            for _ in range(n_variants):
+                start = offsets[-1]
+                offsets.append(start + n_nodes)
+                rows = slice(start, offsets[-1])
+                coords[rows] = sample.node
+                if sample_electrodes:
+                    source_rows[rows] = np.arange(offset, offset + n_nodes)
+                    keep[rows] = sample_training_electrodes(sample.node, sample.available)
+                    if electrode_masks is not None:
+                        electrode_masks.append(keep[rows])
 
-            debug_plot = False
-            if debug_plot and sample_electrodes:
-                _plot_electrodes(sample.node, keep[rows], file_names[start_idx + i], parameters)
-            if debug_plot or save_input_egms:
-                mask = keep[rows] if sample_electrodes else None
-                stem = Path(file_names[start_idx + i]).stem
-                path = _save_input_egms(sample, mask, parameters['result_folder'], stem)
+                debug_plot = False
+                if debug_plot and sample_electrodes:
+                    _plot_electrodes(sample.node, keep[rows], file_names[start_idx + i], parameters)
+                if debug_plot or save_input_egms:
+                    mask = keep[rows] if sample_electrodes else None
+                    stem = Path(file_names[start_idx + i]).stem
+                    path = _save_input_egms(sample, mask, parameters['result_folder'], stem)
 
-        offset += n_nodes
+            offset += n_nodes
 
     # Transfer each full recording only once. Expand and mask on the device,
     # leaving the CPU cache intact even when training on CPU.
