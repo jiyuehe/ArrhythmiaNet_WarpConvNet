@@ -25,6 +25,9 @@ COMMON_DIR = Path('/home/j/Documents/box/codes/common')
 sys.path.insert(0, str(COMMON_DIR))
 import common
 
+# Gray background voxels and mesh. 0 hides them, 1 makes them fully opaque.
+NON_ELECTRODE_OPACITY = 0.5
+
 CAMERA_ELEV = np.deg2rad(70)
 CAMERA_AZIM = np.deg2rad(-70)
 CAMERA_EYE = {
@@ -94,30 +97,45 @@ def _voxel_surface(nodes, measured=None):
     return np.concatenate(faces), np.concatenate(voxel_ids)
 
 
+def _write_comparison_png(fig, output_path, width, height):
+    """Reset WebGL depth between panels in Kaleido's temporary export page."""
+    import kaleido
+
+    reset_script = Path(__file__).resolve().with_name('reset_plotly_depth.js')
+    page = kaleido.PageGenerator(mathjax=False, others=[reset_script.as_uri()])
+    png = kaleido.calc_fig_sync(
+        fig,
+        opts=dict(format='png', width=width, height=height, scale=2),
+        kopts={'page_generator': page},
+    )
+    output_path.write_bytes(png)
+    common.crop_image(output_path)
+    match_parent_owner(output_path)
+
+
 def save_map_comparison(nodes, electrode_times, interpolated, prediction, map_type, output_path,
                         *, ground_truth_times=None):
     """Save linked map views, prepending full voxel activation times for simulations."""
     surface = _voxel_surface(nodes)
     electrode_surface = _voxel_surface(nodes, np.isfinite(electrode_times))
-    # Each panel specifies its title, values, geometry and whether to show activation on hover.
+    # Each panel specifies values, geometry and whether to show activation on hover.
     panels = [
-        ('Sampled electrodes', electrode_times, electrode_surface, True),
-        ('Interpolation', interpolated, surface, False),
-        ('Prediction', prediction, surface, False),
+        (electrode_times, electrode_surface, True),
+        (interpolated, surface, False),
+        (prediction, surface, False),
     ]
     if ground_truth_times is not None:
-        panels.insert(0, ('Ground truth', ground_truth_times, surface, True))
+        panels.insert(0, (ground_truth_times, surface, True))
 
     fig = make_subplots(
         rows=1, cols=len(panels), specs=[[{'type': 'scene'} for _ in panels]],
-        subplot_titles=[panel[0] for panel in panels] if ground_truth_times is not None else None,
         horizontal_spacing=0.01,
     )
     color_map = {
         'focal': common.convert_value_to_red_blue,
         'flutter': common.convert_value_to_red_magenta,
     }[map_type]
-    for col, (_, values, (faces, voxel_ids), show_activation) in enumerate(panels, start=1):
+    for col, (values, (faces, voxel_ids), show_activation) in enumerate(panels, start=1):
         values = np.asarray(values).ravel()
         finite = values[np.isfinite(values)]
         if finite.size:
@@ -127,7 +145,7 @@ def save_map_comparison(nodes, electrode_times, interpolated, prediction, map_ty
             colors = np.full((values.size, 3), 0.5)
         face_colors = colors[voxel_ids]
         missing = np.all(face_colors == 0.5, axis=1)
-        for selected, opacity in ((missing, 0.15), (~missing, 1.0)):
+        for selected, has_activation in ((missing, False), (~missing, True)):
             if not selected.any():
                 continue
             vertices = faces[selected].reshape(-1, 3)
@@ -139,10 +157,11 @@ def save_map_comparison(nodes, electrode_times, interpolated, prediction, map_ty
                 x=vertices[:, 0], y=vertices[:, 1], z=vertices[:, 2],
                 i=triangles[:, 0], j=triangles[:, 1], k=triangles[:, 2],
                 facecolor=np.repeat([f'rgb({r},{g},{b})' for r, g, b in rgb], 2),
-                opacity=opacity, flatshading=True, showscale=False,
+                opacity=1.0 if has_activation else NON_ELECTRODE_OPACITY,
+                flatshading=True, showscale=False,
             )
             if show_activation:
-                if opacity == 1:
+                if has_activation:
                     trace.customdata = np.repeat(values[voxel_ids[selected]], 4)
                     trace.hovertemplate = 'Activation: %{customdata:.2f} ms<extra></extra>'
                 else:
@@ -163,9 +182,7 @@ def save_map_comparison(nodes, electrode_times, interpolated, prediction, map_ty
     html_path = output_path.with_suffix('.html')
     fig.write_html(html_path, post_script=_SYNC_CAMERAS)
     match_parent_owner(html_path)
-    fig.write_image(output_path, width=510 * len(panels), height=500 + top_margin, scale=2)
-    common.crop_image(output_path)
-    match_parent_owner(output_path)
+    _write_comparison_png(fig, output_path, width=510 * len(panels), height=500 + top_margin)
 
 
 #%%
@@ -323,8 +340,8 @@ def electrode_positions_and_activation_color(
             [3, 0, 4], [3, 4, 7],
         ])
         has_activation = valid_activation[voxel_ids]
-        for selected, opacity in ((~has_activation, 0.15 if suffix in ('voxel', 'voxel_interpolated') else 1.0),
-                                  (has_activation, 1.0)):
+        missing_opacity = 1.0 if suffix == 'electrode' else NON_ELECTRODE_OPACITY
+        for selected, opacity in ((~has_activation, missing_opacity), (has_activation, 1.0)):
             selected_ids = voxel_ids[selected]
             if not selected_ids.size:
                 continue
@@ -402,7 +419,7 @@ def electrode_voxel_mapping(electrode_id_on_voxel, voxel_points, electrode_posit
             k=mesh_faces[:, 2],
             name='Refined mesh',
             color='lightgray',
-            opacity=0.15,
+            opacity=NON_ELECTRODE_OPACITY,
             hoverinfo='skip',
         )
     )

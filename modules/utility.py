@@ -401,6 +401,7 @@ def load_input_and_target(start_idx, end_idx, file_names, name_prefixes, paramet
 def _plot_electrodes(node, keep, file_name, parameters):
     electrodes = node[keep]
     import plotly.graph_objects as go
+    from .clinical_data_plots import NON_ELECTRODE_OPACITY
 
     elev, azim = 70, -70
     elev_rad, azim_rad = np.deg2rad([elev, azim])
@@ -415,7 +416,7 @@ def _plot_electrodes(node, keep, file_name, parameters):
             y=node[:, 1],
             z=node[:, 2],
             mode='markers',
-            marker=dict(size=1, color='gray'),
+            marker=dict(size=1, color='gray', opacity=NON_ELECTRODE_OPACITY),
         ),
         go.Scatter3d(
             x=electrodes[:, 0],

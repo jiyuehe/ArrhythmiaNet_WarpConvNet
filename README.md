@@ -59,7 +59,7 @@ PyTorch 2.5.1 and torch-scatter using the CUDA 12.4 wheels.
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-warpconvnet.txt
-python -m pip install numpy scipy matplotlib pandas pillow plotly kaleido
+python -m pip install numpy scipy matplotlib pandas pillow plotly "kaleido>=1"
 python -m pip check
 python -c "import torch, warpconvnet, torch_scatter; print(torch.__version__, torch.cuda.get_device_name(0))"
 ```

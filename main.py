@@ -28,18 +28,16 @@ from modules.unet_warpconvnet import WarpUNet
 
 script_dir = Path(__file__).resolve().parent
 
-
 def create_model(parameters, rhythm):
    # Focal activation time or flutter phase (sin, cos) and tissue mask.
    channels = {0: 1, 1: 3}[rhythm]
    return WarpUNet(parameters['n_timepoints'], channels).to(parameters['device'])
 
-
 #%%
 # settings
 train_predict_flag = 0 # 1: train; 0: predict
 testing_data_flag = 0 # 0: simulation data; 1: clinical data
-arrhythmia_flag = 0 # 0: focal; 1: flutter
+arrhythmia_flag = 1 # 0: focal; 1: flutter
 continue_training_flag = 1 # 0: train from scratch; 1: load best_unet_model.pth and continue training
 
 parameters = {}
@@ -172,7 +170,7 @@ if train_predict_flag == 0:
          for label, flag, names in (
             ('predict clinical sinus rhythm', 0, file_names_test_sinus_rhythm),
             ('predict clinical focal', 0, file_names_test_focal),
-            ('predict clinical flutter', 1, file_names_test_flutter),
+            ('predict clinical', 1, file_names_test_flutter),
          )
       ]
 
