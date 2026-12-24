@@ -37,8 +37,8 @@ def create_model(parameters, rhythm):
 
 #%%
 # settings
-train_predict_flag = 0 # 1: train; 0: predict
-testing_data_flag = 0 # 0: simulation data; 1: clinical data
+train_predict_flag = 1 # 1: train; 0: predict
+testing_data_flag = 1 # 0: simulation data; 1: clinical data
 arrhythmia_flag = 0 # 0: focal; 1: flutter
 continue_training_flag = 1 # 0: train from scratch; 1: load best_unet_model.pth and continue training
 
@@ -167,9 +167,9 @@ if train_predict_flag == 0:
       prediction_groups = [
          (label, flag, [name + '_clinical_data.npz' for name in names])
          for label, flag, names in (
-            ('sinus_rhythm', 0, file_names_test_sinus_rhythm),
-            ('focal', 0, file_names_test_focal),
-            ('flutter', 1, file_names_test_flutter),
+            ('predict clinical sinus rhythm', 0, file_names_test_sinus_rhythm),
+            ('predict clinical focal', 0, file_names_test_focal),
+            ('predict clinical flutter', 1, file_names_test_flutter),
          )
       ]
 
