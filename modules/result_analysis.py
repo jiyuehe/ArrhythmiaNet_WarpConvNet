@@ -98,9 +98,9 @@ def plot_truth_and_predicted_map(truth_data, predicted_data, file_names_test, pa
     phase_errors = []
 
     for sample_id in np.arange(n_samples):
-        print(f'plotting sample {sample_id+1}/{n_samples}')
-
         file_name = file_names_test[sample_id]
+        print(f'plotting sample {sample_id+1}/{n_samples}: {file_name}')
+
         if testing_data_flag == 0: # simulation
             name_prefix = file_name.split('_simulation_results_')[0]
         elif testing_data_flag == 1: # clinical
@@ -114,7 +114,7 @@ def plot_truth_and_predicted_map(truth_data, predicted_data, file_names_test, pa
                 voxel_mm = mesh_data['voxel'][voxel_ids]
         node = node - np.round(node.mean(axis=0)).astype(int) # shape (n_nodes, 3)
 
-        # Show only electrode locations in the first panel, before interpolation.
+        # Keep the sampled electrode map separate from the full simulation map.
         if testing_data_flag == 0:
             folder = parameters['data_folder_simulation']
             with np.load(folder / file_name) as simulation:
@@ -139,7 +139,7 @@ def plot_truth_and_predicted_map(truth_data, predicted_data, file_names_test, pa
             data_truth = _decode_flutter_phase(truth_data[sample_id])
             data_predicted = _decode_flutter_phase(predicted_data[sample_id])
 
-        # Score simulations only at the retained electrodes in the left panel.
+        # Score simulations only at the retained electrodes.
         # Keep the full truth for focal localization and the full prediction for plotting.
         mae_truth = data_truth
         if testing_data_flag == 0:
@@ -179,7 +179,10 @@ def plot_truth_and_predicted_map(truth_data, predicted_data, file_names_test, pa
             )
         else:
             interpolated = data_truth  # Clinical targets are already interpolated.
-        save_map_comparison(node, electrode_map, interpolated, data_predicted, map_type, fig_name)
+        save_map_comparison(
+            node, electrode_map, interpolated, data_predicted, map_type, fig_name,
+            ground_truth_times=activation_times if testing_data_flag == 0 else None,
+        )
 
         # errors
         if arrhythmia_flag == 0: # focal

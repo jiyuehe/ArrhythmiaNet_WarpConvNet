@@ -37,6 +37,13 @@ Allow several batches to warm up before measuring training speed.
 - Each rhythm has its own `result/focal/` or `result/flutter/` directory.
   Keep `best_unet_model.pth` and `train_validation_test_file_names.txt`
   together so training and simulation prediction use the same patient split.
+  Simulation predictions save input electrograms and map comparisons in
+  the rhythm's `predict simulation/` subfolder. Each PNG and interactive HTML
+  comparison shows ground truth, sampled electrodes, interpolation and
+  prediction from left to right. Gray voxels have no value in that map.
+- Each simulation or clinical prediction folder contains `prediction_log.txt`.
+  Each run appends a timestamp, batch progress, sample filenames and error
+  summaries. The same progress and results still print in the terminal.
 - Resuming restores model weights and batch normalization statistics. Adam
   and the learning rate scheduler start fresh. Starting a new run creates
   a new split and can replace the checkpoint and loss history.

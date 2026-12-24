@@ -35,7 +35,7 @@ CAMERA_EYE = {
 
 _SYNC_CAMERAS = """
 const plot = document.getElementById('{plot_id}');
-const scenes = ['scene', 'scene2', 'scene3'];
+const scenes = Object.keys(plot._fullLayout).filter(name => /^scene[0-9]*$/.test(name));
 // Plotly can emit an empty camera event before applying the first movement.
 let activeScene;
 for (const name of scenes) {
@@ -94,20 +94,30 @@ def _voxel_surface(nodes, measured=None):
     return np.concatenate(faces), np.concatenate(voxel_ids)
 
 
-def save_map_comparison(nodes, electrode_times, interpolated, prediction, map_type, output_path):
-    """Save linked views of electrode measurements, conventional interpolation and prediction."""
-    fig = make_subplots(
-        rows=1, cols=3, specs=[[{'type': 'scene'} for _ in range(3)]],
-        horizontal_spacing=0.01,
-    )
+def save_map_comparison(nodes, electrode_times, interpolated, prediction, map_type, output_path,
+                        *, ground_truth_times=None):
+    """Save linked map views, prepending full voxel activation times for simulations."""
     surface = _voxel_surface(nodes)
     electrode_surface = _voxel_surface(nodes, np.isfinite(electrode_times))
+    # Each panel specifies its title, values, geometry and whether to show activation on hover.
+    panels = [
+        ('Sampled electrodes', electrode_times, electrode_surface, True),
+        ('Interpolation', interpolated, surface, False),
+        ('Prediction', prediction, surface, False),
+    ]
+    if ground_truth_times is not None:
+        panels.insert(0, ('Ground truth', ground_truth_times, surface, True))
+
+    fig = make_subplots(
+        rows=1, cols=len(panels), specs=[[{'type': 'scene'} for _ in panels]],
+        subplot_titles=[panel[0] for panel in panels] if ground_truth_times is not None else None,
+        horizontal_spacing=0.01,
+    )
     color_map = {
         'focal': common.convert_value_to_red_blue,
         'flutter': common.convert_value_to_red_magenta,
     }[map_type]
-    for col, values in enumerate((electrode_times, interpolated, prediction), start=1):
-        faces, voxel_ids = electrode_surface if col == 1 else surface
+    for col, (_, values, (faces, voxel_ids), show_activation) in enumerate(panels, start=1):
         values = np.asarray(values).ravel()
         finite = values[np.isfinite(values)]
         if finite.size:
@@ -131,7 +141,7 @@ def save_map_comparison(nodes, electrode_times, interpolated, prediction, map_ty
                 facecolor=np.repeat([f'rgb({r},{g},{b})' for r, g, b in rgb], 2),
                 opacity=opacity, flatshading=True, showscale=False,
             )
-            if col == 1:
+            if show_activation:
                 if opacity == 1:
                     trace.customdata = np.repeat(values[voxel_ids[selected]], 4)
                     trace.hovertemplate = 'Activation: %{customdata:.2f} ms<extra></extra>'
@@ -147,12 +157,13 @@ def save_map_comparison(nodes, electrode_times, interpolated, prediction, map_ty
         zaxis=dict(visible=False, range=[lower[2], upper[2]]),
         aspectmode='data', dragmode='orbit', camera=dict(eye=CAMERA_EYE),
     )
-    fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), showlegend=False)
+    top_margin = 36 if ground_truth_times is not None else 0
+    fig.update_layout(margin=dict(l=0, r=0, t=top_margin, b=0), showlegend=False)
     ensure_result_folder(output_path.parent)
     html_path = output_path.with_suffix('.html')
     fig.write_html(html_path, post_script=_SYNC_CAMERAS)
     match_parent_owner(html_path)
-    fig.write_image(output_path, width=1530, height=500, scale=2)
+    fig.write_image(output_path, width=510 * len(panels), height=500 + top_margin, scale=2)
     common.crop_image(output_path)
     match_parent_owner(output_path)
 

@@ -88,10 +88,11 @@ if train_predict_flag == 1 or testing_data_flag == 0:
    parameters['file_names_train'] = file_names_train
    parameters['file_names_validation'] = file_names_validation
    parameters['file_names_test'] = file_names_test
-   print(f'n_train: {len(file_names_train)}, n_validation: {len(file_names_validation)}, n_test: {len(file_names_test)}')
+   split_summary = f'n_train: {len(file_names_train)}, n_validation: {len(file_names_validation)}, n_test: {len(file_names_test)}'
 
 #%%
 if train_predict_flag == 1:
+   print(split_summary)
    parameters['model'] = create_model(parameters, arrhythmia_flag)
    print(f'WarpUNet created with {sum(p.numel() for p in parameters["model"].parameters())} parameters')
    if resume:
@@ -105,18 +106,20 @@ if train_predict_flag == 1:
 
    # plot loss history
    modules.result_analysis.plot_loss_history(parameters['result_folder'])
+   print('done')
 
 # predict using the trained model
 if train_predict_flag == 0:
-   print('model prediction')
+   prediction_header = ['model prediction']
 
    if testing_data_flag == 0: # simulation
+      prediction_header.insert(0, split_summary)
       N = 10 # a number, or len(file_names_test)
       file_names_test = np.array(parameters['file_names_test'])
       if N < len(file_names_test):
          indices = np.linspace(0, len(file_names_test) - 1, N, dtype=int) # uniformly sample N files
          file_names_test = file_names_test[indices]
-      prediction_groups = [('simulation', arrhythmia_flag, file_names_test)]
+      prediction_groups = [('predict simulation', arrhythmia_flag, file_names_test)]
    elif testing_data_flag == 1: # clinical
       # file_names_test_sinus_rhythm = []
       file_names_test_sinus_rhythm = [
@@ -196,36 +199,36 @@ if train_predict_flag == 0:
       for label, counts in (('Catheter recording segments', segment_counts),
                             ('Good electrodes', electrode_counts),
                             ('1 mm voxels', voxel_counts)):
-         print(f'{label} (all rhythms): {np.mean(counts):.1f} +/- {np.std(counts):.1f} (n={len(counts)}), range {np.min(counts)}-{np.max(counts)}')
+         prediction_header.append(f'{label} (all rhythms): {np.mean(counts):.1f} +/- {np.std(counts):.1f} (n={len(counts)}), range {np.min(counts)}-{np.max(counts)}')
 
+   print(*prediction_header, sep='\n')
    for group_label, prediction_arrhythmia_flag, group_file_names in prediction_groups:
       if len(group_file_names) == 0:
          continue
-      print(f'Prediction and analysis: {group_label} (n={len(group_file_names)})')
       rhythm_folder = 'focal' if prediction_arrhythmia_flag == 0 else 'flutter'
-      parameters['result_folder'] = script_dir / 'result' / rhythm_folder
-      parameters['model'] = create_model(parameters, prediction_arrhythmia_flag)
-      model_path = parameters['result_folder'] / 'best_unet_model.pth'
-      parameters['model'].load_checkpoint(model_path)
-      if testing_data_flag == 1:
-         parameters['result_folder'] = parameters['result_folder'] / group_label
-         modules.utility.ensure_result_folder(parameters['result_folder'])
+      model_folder = script_dir / 'result' / rhythm_folder
+      parameters['result_folder'] = model_folder / group_label
+      modules.utility.ensure_result_folder(parameters['result_folder'])
 
-      predicted_data, truth_data, electrode_masks = modules.train_predict.predict(
-         parameters, group_file_names, testing_data_flag, prediction_arrhythmia_flag, train_predict_flag
-      )
+      with modules.utility.prediction_log(parameters['result_folder'], prediction_header):
+         print(f'Prediction and analysis: {group_label} (n={len(group_file_names)})')
+         parameters['model'] = create_model(parameters, prediction_arrhythmia_flag)
+         parameters['model'].load_checkpoint(model_folder / 'best_unet_model.pth')
 
-      # convert all elements to numpy arrays if they are tensors
-      predicted_data = [x.numpy() if hasattr(x, 'numpy') else x for x in predicted_data]
-      truth_data = [x.numpy() if hasattr(x, 'numpy') else x for x in truth_data]
+         predicted_data, truth_data, electrode_masks = modules.train_predict.predict(
+            parameters, group_file_names, testing_data_flag, prediction_arrhythmia_flag, train_predict_flag
+         )
 
-      print('prediction done')
+         # convert all elements to numpy arrays if they are tensors
+         predicted_data = [x.numpy() if hasattr(x, 'numpy') else x for x in predicted_data]
+         truth_data = [x.numpy() if hasattr(x, 'numpy') else x for x in truth_data]
 
-      # plot sampled electrodes, conventional interpolation and prediction
-      modules.result_analysis.plot_truth_and_predicted_map(
-         truth_data, predicted_data, group_file_names, parameters, testing_data_flag, prediction_arrhythmia_flag, electrode_masks
-      )
+         print('prediction done')
 
-print('done')
+         # Compare maps, including the full ground truth for simulations.
+         modules.result_analysis.plot_truth_and_predicted_map(
+            truth_data, predicted_data, group_file_names, parameters, testing_data_flag, prediction_arrhythmia_flag, electrode_masks
+         )
+         print('done')
 
 #%%

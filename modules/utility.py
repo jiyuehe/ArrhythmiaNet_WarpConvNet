@@ -19,7 +19,8 @@ import torch
 import sys
 import matplotlib.pyplot as plt
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Optional
 COMMON_DIR = Path('/home/j/Documents/box/codes/common')
@@ -42,6 +43,32 @@ def ensure_result_folder(folder):
         ensure_result_folder(folder.parent)
     folder.mkdir(exist_ok=True)
     match_parent_owner(folder)
+
+
+class _PredictionOutput:
+    def __init__(self, log):
+        self.terminal = sys.stdout
+        self.log = log
+
+    def write(self, text):
+        # Keep the terminal's in-place batch updates on separate lines in the file.
+        self.log.write(text.replace('\r\033[K', '\n'))
+        return self.terminal.write(text)
+
+    def flush(self):
+        self.log.flush()
+        self.terminal.flush()
+
+
+@contextmanager
+def prediction_log(folder, header):
+    """Append a prediction group's console output alongside its figures."""
+    path = folder / 'prediction_log.txt'
+    with path.open('a', encoding='utf-8', buffering=1) as log:
+        match_parent_owner(path)
+        print(f'--- {datetime.now():%Y-%m-%d %H:%M:%S} ---', *header, sep='\n', file=log)
+        with redirect_stdout(_PredictionOutput(log)):
+            yield
 
 
 def load_npz_with_numpy2_pickle_compatibility(file_path, allow_pickle=True):
